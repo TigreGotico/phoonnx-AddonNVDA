@@ -3,6 +3,8 @@ import importlib.util
 import io
 import json
 import os
+import sys
+import types
 
 import pytest
 from unittest.mock import create_autospec
@@ -54,10 +56,10 @@ PAYLOADS = {
 class TestCatalog:
     def test_list_catalog_filters_and_sorts(self, vm):
         entries = [
-            {"id": "b", "lang": "en", "model_url": "m", "config_url": "c"},
-            {"id": "no-config", "lang": "en", "model_url": "m", "config_url": None},
-            {"id": "no-model", "lang": "en", "model_url": "", "config_url": "c"},
-            {"id": "a", "lang": "de", "model_url": "m", "config_url": "c"},
+            {"id": "b", "lang": "en", "engine": "piper", "model_url": "m", "config_url": "c"},
+            {"id": "no-config", "lang": "en", "engine": "piper", "model_url": "m", "config_url": None},
+            {"id": "no-model", "lang": "en", "engine": "piper", "model_url": "", "config_url": "c"},
+            {"id": "a", "lang": "de", "engine": "phoonnx", "model_url": "m", "config_url": "c"},
         ]
         catalog = vm.list_catalog(fetcher=lambda: entries)
         assert [e["id"] for e in catalog] == ["a", "b"]
@@ -155,14 +157,17 @@ def make_fake_manager_class(voices):
 THREE_VOICES = [
     FakeVoice("piper/pt-PT_tugao", "pt-PT", "piper", "https://x/tugao.onnx", "https://x/tugao.json"),
     FakeVoice("OpenVoiceOS/en-US_a", "en-US", "phoonnx", "https://x/a.onnx", "https://x/a.json"),
-    FakeVoice("mms/nocfg", "de-DE", "vits", "https://x/n.onnx", None),
+    FakeVoice("mms/nocfg", "de-DE", "piper", "https://x/n.onnx", None),
+    FakeVoice("omnivoice/fr", "fr-FR", "omnivoice", "https://x/o.onnx", "https://x/o.json"),
 ]
 
 
 class TestPhoonnxCatalog:
     def test_catalog_from_phoonnx_manager(self, vm, monkeypatch):
-        import phoonnx.model_manager as mm
-        monkeypatch.setattr(mm, "TTSModelManager", make_fake_manager_class(THREE_VOICES))
+        stub = types.ModuleType("phoonnx.model_manager")
+        stub.TTSModelManager = make_fake_manager_class(THREE_VOICES)
+        monkeypatch.setitem(sys.modules, "phoonnx", types.ModuleType("phoonnx"))
+        monkeypatch.setitem(sys.modules, "phoonnx.model_manager", stub)
         assert vm.list_catalog() == [
             {"id": "OpenVoiceOS/en-US_a", "lang": "en-US",
              "model_url": "https://x/a.onnx", "config_url": "https://x/a.json"},
@@ -172,7 +177,7 @@ class TestPhoonnxCatalog:
 
     def test_only_public_manager_names_are_used(self, vm, monkeypatch):
         """The patched class has the real TTSModelManager's attributes only."""
-        import phoonnx.model_manager as mm
+        mm = pytest.importorskip("phoonnx.model_manager")
         spec = create_autospec(mm.TTSModelManager, instance=True)
         spec.all_voices = list(THREE_VOICES)
         monkeypatch.setattr(mm, "TTSModelManager", lambda: spec)
