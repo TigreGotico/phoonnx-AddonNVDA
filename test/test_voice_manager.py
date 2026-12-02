@@ -5,6 +5,7 @@ import json
 import os
 
 import pytest
+from unittest.mock import create_autospec
 
 VM_PATH = os.path.join(os.path.dirname(__file__), "..",
                        "synthDrivers", "phoonnx", "voice_manager.py")
@@ -125,3 +126,56 @@ class TestInstalled:
     def test_orphan_onnx_ignored(self, vm, tmp_path):
         (tmp_path / "orphan.onnx").write_bytes(b"x")
         assert vm.installed_voices(str(tmp_path)) == []
+
+
+class FakeVoice:
+    def __init__(self, voice_id, lang, engine, model_url, config_url):
+        self.voice_id = voice_id
+        self.lang = lang
+        self.engine = engine
+        self.model_url = model_url
+        self.config_url = config_url
+
+
+def make_fake_manager_class(voices):
+    class FakeManager:
+        def __init__(self):
+            self.merged = False
+
+        def merge_default_voices(self, store=False):
+            self.merged = True
+
+        @property
+        def all_voices(self):
+            return list(voices) if self.merged else []
+
+    return FakeManager
+
+
+THREE_VOICES = [
+    FakeVoice("piper/pt-PT_tugao", "pt-PT", "piper", "https://x/tugao.onnx", "https://x/tugao.json"),
+    FakeVoice("OpenVoiceOS/en-US_a", "en-US", "phoonnx", "https://x/a.onnx", "https://x/a.json"),
+    FakeVoice("mms/nocfg", "de-DE", "vits", "https://x/n.onnx", None),
+]
+
+
+class TestPhoonnxCatalog:
+    def test_catalog_from_phoonnx_manager(self, vm, monkeypatch):
+        import phoonnx.model_manager as mm
+        monkeypatch.setattr(mm, "TTSModelManager", make_fake_manager_class(THREE_VOICES))
+        assert vm.list_catalog() == [
+            {"id": "OpenVoiceOS/en-US_a", "lang": "en-US",
+             "model_url": "https://x/a.onnx", "config_url": "https://x/a.json"},
+            {"id": "piper/pt-PT_tugao", "lang": "pt-PT",
+             "model_url": "https://x/tugao.onnx", "config_url": "https://x/tugao.json"},
+        ]
+
+    def test_only_public_manager_names_are_used(self, vm, monkeypatch):
+        """The patched class has the real TTSModelManager's attributes only."""
+        import phoonnx.model_manager as mm
+        spec = create_autospec(mm.TTSModelManager, instance=True)
+        spec.all_voices = list(THREE_VOICES)
+        monkeypatch.setattr(mm, "TTSModelManager", lambda: spec)
+        ids = [e["id"] for e in vm.list_catalog()]
+        assert ids == ["OpenVoiceOS/en-US_a", "piper/pt-PT_tugao"]
+        spec.merge_default_voices.assert_called_once_with()

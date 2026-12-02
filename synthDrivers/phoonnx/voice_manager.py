@@ -56,11 +56,7 @@ def _phoonnx_catalog() -> List[dict]:
         raise VoiceManagerError(f"phoonnx runtime not available: {e}")
     manager = TTSModelManager()
     try:
-        manager.load()
-        if not manager.all_voices:
-            manager.get_ovos_voice_list()
-            manager.get_piper_voice_list()
-            manager.save()
+        manager.merge_default_voices()
     except Exception as e:
         raise VoiceManagerError(f"could not load the phoonnx voice catalog: {e}")
     return [
