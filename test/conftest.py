@@ -111,8 +111,40 @@ def _install_nvda_stubs():
             self.index = index
 
     class RateCommand:
-        def __init__(self, value=50):
-            self.value = value
+        """Same fields and arithmetic as NVDA's BaseProsodyCommand."""
+        settingName = "rate"
+        defaultValue = 50
+
+        def __init__(self, offset=0, multiplier=1):
+            if offset != 0 and multiplier != 1:
+                raise ValueError("offset and multiplier both specified")
+            self._offset = offset
+            self._multiplier = multiplier
+            self.isDefault = offset == 0 and multiplier == 1
+
+        @property
+        def multiplier(self):
+            if self._multiplier != 1:
+                return self._multiplier
+            if self._offset == 0:
+                return 1
+            return float(self.defaultValue + self._offset) / self.defaultValue
+
+        @property
+        def offset(self):
+            if self._offset != 0:
+                return self._offset
+            if self._multiplier == 1:
+                return 0
+            return int(self.defaultValue * self._multiplier - self.defaultValue)
+
+        @property
+        def newValue(self):
+            if self._offset != 0:
+                return self.defaultValue + self._offset
+            if self._multiplier != 1:
+                return int(self.defaultValue * self._multiplier)
+            return self.defaultValue
 
     class PitchCommand:
         def __init__(self, value=50):

@@ -42,8 +42,9 @@ class TestSplitSpeechSequence:
 
     def test_rate_command_overrides_rate(self, nvda_env):
         c = nvda_env.commands
-        _, rate = nvda_env.module.split_speech_sequence([c.RateCommand(80), "x"], 50)
-        assert rate == 80
+        f = nvda_env.module.split_speech_sequence
+        assert f([c.RateCommand(multiplier=1.6), "x"], 50)[1] == 80
+        assert f([c.RateCommand(offset=30), "x"], 50)[1] == 80
 
     def test_whitespace_only_text_dropped(self, nvda_env):
         segs, _ = nvda_env.module.split_speech_sequence(["   "], 50)
