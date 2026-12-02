@@ -126,7 +126,7 @@ def split_speech_sequence(speechSequence, initial_rate: int) -> Tuple[List[Tuple
             flush()
             segments.append(("break", item.time))
         elif isinstance(item, RateCommand):
-            rate = item.value
+            rate = item.newValue
         # PitchCommand/VolumeCommand are accepted but the model has no
         # per-utterance pitch control; volume is applied via SynthesisConfig.
     flush()
