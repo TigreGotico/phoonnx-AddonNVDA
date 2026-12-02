@@ -19,6 +19,9 @@ VOICE_CACHE_DIR = os.path.join(os.path.expanduser("~"), ".cache", "phoonnx", "vo
 
 DOWNLOAD_TIMEOUT = 60
 
+# Engines whose voices are one .onnx plus one config.
+CATALOG_ENGINES = ("piper", "phoonnx")
+
 
 class VoiceManagerError(Exception):
     pass
@@ -28,13 +31,16 @@ def list_catalog(fetcher: Optional[Callable[[], List[dict]]] = None) -> List[Dic
     """Return downloadable voices as ``{id, lang, model_url, config_url}`` dicts.
 
     ``fetcher`` overrides the default source (the bundled phoonnx voice
-    index); entries missing a model or config URL are dropped, as the add-on
-    can only load self-contained ``.onnx`` + ``.onnx.json`` voices.
+    index). The add-on downloads one ``.onnx`` and one config per voice, so
+    entries missing a model or config URL are dropped, and so are voices of
+    any engine other than ``piper`` or ``phoonnx``: those need more files.
     """
     entries = (fetcher or _phoonnx_catalog)()
     catalog = []
     for entry in entries:
         if not entry.get("model_url") or not entry.get("config_url"):
+            continue
+        if entry.get("engine") not in CATALOG_ENGINES:
             continue
         catalog.append({
             "id": entry["id"],
@@ -56,17 +62,14 @@ def _phoonnx_catalog() -> List[dict]:
         raise VoiceManagerError(f"phoonnx runtime not available: {e}")
     manager = TTSModelManager()
     try:
-        manager.load()
-        if not manager.all_voices:
-            manager.get_ovos_voice_list()
-            manager.get_piper_voice_list()
-            manager.save()
+        manager.merge_default_voices()
     except Exception as e:
         raise VoiceManagerError(f"could not load the phoonnx voice catalog: {e}")
     return [
         {
             "id": v.voice_id,
             "lang": v.lang,
+            "engine": v.engine,
             "model_url": v.model_url,
             "config_url": v.config_url,
         }
