@@ -60,7 +60,13 @@ def _install_nvda_stubs():
     class _Log:
         def _noop(self, *a, **k):
             pass
-        debug = info = warning = error = critical = _noop
+        debug = info = warning = critical = _noop
+
+        def __init__(self):
+            self.errors = []
+
+        def error(self, msg, *a, **k):
+            self.errors.append((msg, k))
 
     logHandler.log = _Log()
     sys.modules["logHandler"] = logHandler
@@ -177,13 +183,15 @@ def _install_nvda_stubs():
 # ---------------------------------------------------------------------------
 
 class FakeSynthesisConfig:
+    default_add_diacritics = False
+
     def __init__(self, length_scale=1.0, noise_scale=None, noise_w_scale=None,
-                 enable_phonetic_spellings=True, add_diacritics=False, volume=1.0):
+                 enable_phonetic_spellings=True, add_diacritics=None, volume=1.0):
         self.length_scale = length_scale
         self.noise_scale = noise_scale
         self.noise_w_scale = noise_w_scale
         self.enable_phonetic_spellings = enable_phonetic_spellings
-        self.add_diacritics = add_diacritics
+        self.add_diacritics = self.default_add_diacritics if add_diacritics is None else add_diacritics
         self.volume = volume
 
 
@@ -214,12 +222,65 @@ class FakeTTSVoice:
         return np.linspace(-0.5, 0.5, self.samples_per_sentence, dtype=np.float32)
 
 
-def _install_phoonnx_stubs():
+class FakeDiacritizer:
+    def __init__(self):
+        self.calls = []
+
+    def add_diacritics(self, text, lang):
+        self.calls.append((text, lang))
+        return text
+
+
+class FakeTTSVoice133(FakeTTSVoice):
+    """phoonnx 1.3.3 shape: no ``prepare``, diacritics through ``phonemizer``."""
+
+    def __init__(self):
+        super().__init__()
+        self.phonemizer = FakeDiacritizer()
+
+
+class FakeUtterance:
+    def __init__(self, ids):
+        self.ids = ids
+
+
+class FakeChunk:
+    def __init__(self, audio):
+        self.audio_float_array = audio
+
+
+class FakeTTSVoiceDev(FakeTTSVoice):
+    """Current phoonnx shape: ``prepare`` diacritizes, ``render`` makes audio.
+
+    It has no ``phonemizer.add_diacritics`` and no ``phonemes_to_ids``.
+    """
+
+    phonemes_to_ids = phoneme_ids_to_audio = None
+    phonemizer = None
+
+    def __init__(self):
+        super().__init__()
+        self.config.add_diacritics = False
+        self.prepare_calls = []
+        self.diacritized = []
+
+    def prepare(self, text, config=None):
+        self.prepare_calls.append(text)
+        if self.config.add_diacritics:
+            self.diacritized.append(text)
+        for sentence in self.phonemize(text):
+            yield FakeUtterance([ord(p) for p in sentence])
+
+    def render(self, utterance, config=None):
+        return FakeChunk(np.linspace(-0.5, 0.5, self.samples_per_sentence, dtype=np.float32))
+
+
+def _install_phoonnx_stubs(voice_cls=FakeTTSVoice):
     phoonnx = types.ModuleType("phoonnx")
     config_mod = types.ModuleType("phoonnx.config")
     config_mod.SynthesisConfig = FakeSynthesisConfig
     voice_mod = types.ModuleType("phoonnx.voice")
-    voice_mod.TTSVoice = FakeTTSVoice
+    voice_mod.TTSVoice = voice_cls
 
     class _Log:
         def _noop(self, *a, **k):
@@ -235,11 +296,11 @@ def _install_phoonnx_stubs():
 
 
 @pytest.fixture()
-def nvda_env(tmp_path):
+def nvda_env(request, tmp_path):
     """Install stubs, import the driver fresh, point it at dummy model files."""
     saved_modules = dict(sys.modules)
     synthDriverHandler = _install_nvda_stubs()
-    _install_phoonnx_stubs()
+    _install_phoonnx_stubs(getattr(request, "param", FakeTTSVoice))
 
     spec = importlib.util.spec_from_file_location("nvda_phoonnx_driver", DRIVER_PATH)
     driver_mod = importlib.util.module_from_spec(spec)
@@ -255,6 +316,8 @@ def nvda_env(tmp_path):
     yield types.SimpleNamespace(
         module=driver_mod,
         synthDriverHandler=synthDriverHandler,
+        logHandler=sys.modules["logHandler"],
+        phoonnx_config=sys.modules["phoonnx.config"],
         commands=sys.modules["speech.commands"],
     )
 
