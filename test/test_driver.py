@@ -1,7 +1,9 @@
 """End-to-end tests of SynthDriver against the stubbed NVDA/phoonnx runtime."""
 import time
 
-from conftest import wait_for_done
+import pytest
+
+from conftest import FakeTTSVoice133, FakeTTSVoiceDev, wait_for_done
 
 
 class TestCheck:
@@ -118,3 +120,36 @@ class TestControl:
         assert driver.tts_voice is None
         driver._worker_thread.join(timeout=2)
         assert not driver._worker_thread.is_alive()
+
+
+class TestDiacritics:
+    ARABIC = "مرحبا بالعالم."
+
+    @pytest.mark.parametrize("nvda_env", [FakeTTSVoiceDev], indirect=True)
+    def test_diacritics_through_prepare_on_current_phoonnx(self, driver, nvda_env):
+        driver.tts_voice._original_voice.config.add_diacritics = True
+        driver.speak([self.ARABIC])
+        assert wait_for_done(nvda_env)
+        assert driver.tts_voice._original_voice.diacritized == [self.ARABIC]
+        assert len(driver._player.fed) > 0
+        assert all(isinstance(chunk, bytes) for chunk in driver._player.fed)
+        assert nvda_env.logHandler.log.errors == []
+
+    @pytest.mark.parametrize("nvda_env", [FakeTTSVoice133], indirect=True)
+    def test_diacritics_through_phonemizer_on_phoonnx_133(self, driver, nvda_env, monkeypatch):
+        monkeypatch.setattr(nvda_env.phoonnx_config.SynthesisConfig, "default_add_diacritics", True)
+        driver.speak([self.ARABIC])
+        assert wait_for_done(nvda_env)
+        assert driver.tts_voice._original_voice.phonemizer.calls == [(self.ARABIC, "nl")]
+        assert len(driver._player.fed) > 0
+        assert nvda_env.logHandler.log.errors == []
+
+    @pytest.mark.parametrize("nvda_env", [FakeTTSVoiceDev], indirect=True)
+    def test_synthesis_error_is_logged_with_traceback(self, driver, nvda_env):
+        def boom(text, config=None):
+            raise RuntimeError("no diacritizer")
+        driver.tts_voice._original_voice.prepare = boom
+        driver.speak([self.ARABIC])
+        assert wait_for_done(nvda_env)
+        messages = [(m, k) for m, k in nvda_env.logHandler.log.errors if "Error during synthesis" in m]
+        assert messages and messages[0][1].get("exc_info") is True

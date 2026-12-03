@@ -1,4 +1,5 @@
 """Unit tests for pure helpers and the PatchedVoice wrapper."""
+import pytest
 import numpy as np
 
 
@@ -105,11 +106,11 @@ class TestPatchedVoice:
         assert ok is False
         assert len(seen) == 1
 
-    def test_synthesis_error_returns_false(self, nvda_env):
+    def test_synthesis_error_is_raised(self, nvda_env):
         voice, SynthesisConfig = self._voice(nvda_env)
         voice._original_voice.phoneme_ids_to_audio = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
-        ok = voice.synthesize_to_callback("hi.", lambda c: 0, config=SynthesisConfig())
-        assert ok is False
+        with pytest.raises(RuntimeError, match="boom"):
+            voice.synthesize_to_callback("hi.", lambda c: 0, config=SynthesisConfig())
 
     def test_multiple_sentences(self, nvda_env):
         voice, SynthesisConfig = self._voice(nvda_env)

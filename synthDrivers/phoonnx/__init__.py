@@ -141,7 +141,7 @@ def import_phoonnx():
     """
     try:
         from phoonnx.config import SynthesisConfig
-        from phoonnx.voice import TTSVoice as OriginalTTSVoice, LOG
+        from phoonnx.voice import TTSVoice as OriginalTTSVoice
         import numpy as np
 
         class PatchedVoice:
@@ -180,6 +180,33 @@ def import_phoonnx():
                 original_voice = OriginalTTSVoice.load(model_path, config_path)
                 return PatchedVoice(original_voice)
 
+            def _audio_from_prepare(self, text: str, config):
+                """Current phoonnx: ``prepare`` applies spellings and diacritics, ``render`` levels."""
+                for utterance in self._original_voice.prepare(text, config):
+                    yield self._original_voice.render(utterance, config).audio_float_array
+
+            def _audio_from_phonemizer(self, text: str, config):
+                """phoonnx 1.3.3: spellings, diacritics, phonemes and levelling are done here."""
+                if self.phonetic_spellings and config.enable_phonetic_spellings:
+                    text = self.phonetic_spellings.apply(text)
+                if config.add_diacritics:
+                    text = self.phonemizer.add_diacritics(text, self.config.lang_code)
+
+                for phonemes in self.phonemize(text):
+                    if not phonemes:
+                        continue
+                    phoneme_ids = self.phonemes_to_ids(phonemes)
+                    if not phoneme_ids:
+                        continue
+
+                    audio = self.phoneme_ids_to_audio(phoneme_ids, config)
+                    max_val = np.max(np.abs(audio))
+                    if max_val >= 1e-8:
+                        audio = audio / max_val
+                    yield audio * config.volume
+
+            _audio_chunks = _audio_from_prepare if hasattr(OriginalTTSVoice, "prepare") else _audio_from_phonemizer
+
             def synthesize_to_callback(self,
                                        text: str,
                                        audio_callback: Callable,
@@ -188,42 +215,22 @@ def import_phoonnx():
                 """Synthesize ``text`` and stream int16 chunks to ``audio_callback``.
 
                 ``audio_callback`` returns nonzero to abort. Returns True on
-                success, False on error or abort.
+                success and False on abort. Any other error is logged and raised.
                 """
                 if config is None:
                     config = SynthesisConfig()
                 try:
-                    if self.phonetic_spellings and config.enable_phonetic_spellings:
-                        text = self.phonetic_spellings.apply(text)
-                    if config.add_diacritics:
-                        text = self.phonemizer.add_diacritics(text, self.config.lang_code)
-
-                    sentence_phonemes = self.phonemize(text)
-                    for phonemes in sentence_phonemes:
-                        if not phonemes:
-                            continue
-                        phoneme_ids = self.phonemes_to_ids(phonemes)
-                        if not phoneme_ids:
-                            continue
-
-                        audio_float_array = self.phoneme_ids_to_audio(phoneme_ids, config)
-
-                        max_val = np.max(np.abs(audio_float_array))
-                        if max_val >= 1e-8:
-                            audio_float_array = audio_float_array / max_val
-                        if config.volume != 1.0:
-                            audio_float_array = audio_float_array * config.volume
-
-                        audio_float_array = np.clip(audio_float_array, -1.0, 1.0).astype(np.float32)
-                        audio_int16_bytes: bytes = (audio_float_array * 32767).astype(np.int16).tobytes()
+                    for audio in self._audio_chunks(text, config):
+                        audio = np.clip(audio, -1.0, 1.0).astype(np.float32)
+                        audio_int16_bytes: bytes = (audio * 32767).astype(np.int16).tobytes()
 
                         for i in range(0, len(audio_int16_bytes), CHUNK_SIZE):
                             if audio_callback(audio_int16_bytes[i:i + CHUNK_SIZE]):
                                 return False
                     return True
-                except Exception as e:
-                    LOG.error(f"PatchedVoice: Error during synthesis: {e}")
-                    return False
+                except Exception:
+                    log.error("PatchedVoice: Error during synthesis", exc_info=True)
+                    raise
 
         log.info("Phoonnx: TTSVoice and dependencies successfully imported (Wrapped).")
         return PatchedVoice, SynthesisConfig
@@ -373,6 +380,7 @@ class _SynthQueueThread(threading.Thread):
             except Exception as e:
                 if not self._aborted():
                     log.error(f"Phoonnx Error (QueueThread): TTS synthesis failed: {e}", exc_info=True)
+                index_callback(None)
             finally:
                 self.driver._request_queue.task_done()
 
