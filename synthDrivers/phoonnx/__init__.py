@@ -142,7 +142,7 @@ def import_phoonnx():
     ``TTSVoice.prepare``, ``TTSVoice.render`` and ``SynthesisConfig.audio``.
     """
     try:
-        from phoonnx.config import SynthesisConfig
+        from phoonnx.config import AudioPost, SynthesisConfig  # AudioPost: a phoonnx below the floor fails here, at load
         from phoonnx.voice import TTSVoice as OriginalTTSVoice
         import numpy as np
 
