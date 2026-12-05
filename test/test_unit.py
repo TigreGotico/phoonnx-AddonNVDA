@@ -108,7 +108,7 @@ class TestPatchedVoice:
 
     def test_synthesis_error_is_raised(self, nvda_env):
         voice, SynthesisConfig = self._voice(nvda_env)
-        voice._original_voice.phoneme_ids_to_audio = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+        voice._original_voice.render = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
         with pytest.raises(RuntimeError, match="boom"):
             voice.synthesize_to_callback("hi.", lambda c: 0, config=SynthesisConfig())
 

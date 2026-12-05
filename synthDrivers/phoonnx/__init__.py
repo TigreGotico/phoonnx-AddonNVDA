@@ -138,6 +138,8 @@ def import_phoonnx():
 
     ``PatchedVoice`` wraps ``phoonnx.voice.TTSVoice`` with a
     ``synthesize_to_callback`` method that streams int16 audio chunks.
+    It needs phoonnx 1.110.0a1 or later, the first release with
+    ``TTSVoice.prepare`` and ``TTSVoice.render``.
     """
     try:
         from phoonnx.config import SynthesisConfig
@@ -158,54 +160,15 @@ def import_phoonnx():
             def sample_rate(self):
                 return self._original_voice.config.sample_rate
 
-            @property
-            def phonetic_spellings(self):
-                return self._original_voice.phonetic_spellings
-
-            @property
-            def phonemizer(self):
-                return self._original_voice.phonemizer
-
-            def phonemize(self, text: str):
-                return self._original_voice.phonemize(text)
-
-            def phonemes_to_ids(self, phonemes):
-                return self._original_voice.phonemes_to_ids(phonemes)
-
-            def phoneme_ids_to_audio(self, phoneme_ids, config):
-                return self._original_voice.phoneme_ids_to_audio(phoneme_ids, config)
-
             @staticmethod
             def load(model_path, config_path):
                 original_voice = OriginalTTSVoice.load(model_path, config_path)
                 return PatchedVoice(original_voice)
 
-            def _audio_from_prepare(self, text: str, config):
-                """Current phoonnx: ``prepare`` applies spellings and diacritics, ``render`` levels."""
+            def _audio_chunks(self, text: str, config):
+                """``prepare`` applies spellings and diacritics; ``render`` levels, scales and clips."""
                 for utterance in self._original_voice.prepare(text, config):
                     yield self._original_voice.render(utterance, config).audio_float_array
-
-            def _audio_from_phonemizer(self, text: str, config):
-                """phoonnx 1.3.3: spellings, diacritics, phonemes and levelling are done here."""
-                if self.phonetic_spellings and config.enable_phonetic_spellings:
-                    text = self.phonetic_spellings.apply(text)
-                if config.add_diacritics:
-                    text = self.phonemizer.add_diacritics(text, self.config.lang_code)
-
-                for phonemes in self.phonemize(text):
-                    if not phonemes:
-                        continue
-                    phoneme_ids = self.phonemes_to_ids(phonemes)
-                    if not phoneme_ids:
-                        continue
-
-                    audio = self.phoneme_ids_to_audio(phoneme_ids, config)
-                    max_val = np.max(np.abs(audio))
-                    if max_val >= 1e-8:
-                        audio = audio / max_val
-                    yield audio * config.volume
-
-            _audio_chunks = _audio_from_prepare if hasattr(OriginalTTSVoice, "prepare") else _audio_from_phonemizer
 
             def synthesize_to_callback(self,
                                        text: str,
