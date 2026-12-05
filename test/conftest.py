@@ -9,6 +9,8 @@ import os
 import sys
 import threading
 import types
+from dataclasses import dataclass
+from typing import Optional
 
 import numpy as np
 import pytest
@@ -182,61 +184,19 @@ def _install_nvda_stubs():
 # phoonnx runtime stubs
 # ---------------------------------------------------------------------------
 
+@dataclass(frozen=True)
+class FakeAudioPost:
+    volume: float = 1.0
+
+
+@dataclass(frozen=True)
 class FakeSynthesisConfig:
-    default_add_diacritics = False
-
-    def __init__(self, length_scale=1.0, noise_scale=None, noise_w_scale=None,
-                 enable_phonetic_spellings=True, add_diacritics=None, volume=1.0):
-        self.length_scale = length_scale
-        self.noise_scale = noise_scale
-        self.noise_w_scale = noise_w_scale
-        self.enable_phonetic_spellings = enable_phonetic_spellings
-        self.add_diacritics = self.default_add_diacritics if add_diacritics is None else add_diacritics
-        self.volume = volume
-
-
-class FakeTTSVoice:
-    """Produces a deterministic ramp of audio per phoneme-id list."""
-
-    samples_per_sentence = 10000
-
-    def __init__(self):
-        self.config = types.SimpleNamespace(sample_rate=22050, lang_code="nl")
-        self.phonetic_spellings = None
-        self.phonemizer = None
-        self.synth_calls = []
-
-    @classmethod
-    def load(cls, model_path, config_path):
-        return cls()
-
-    def phonemize(self, text):
-        # one "sentence" per period
-        return [list(s.strip()) for s in text.split(".") if s.strip()]
-
-    def phonemes_to_ids(self, phonemes):
-        return [ord(p) for p in phonemes]
-
-    def phoneme_ids_to_audio(self, phoneme_ids, config):
-        self.synth_calls.append((list(phoneme_ids), config))
-        return np.linspace(-0.5, 0.5, self.samples_per_sentence, dtype=np.float32)
-
-
-class FakeDiacritizer:
-    def __init__(self):
-        self.calls = []
-
-    def add_diacritics(self, text, lang):
-        self.calls.append((text, lang))
-        return text
-
-
-class FakeTTSVoice133(FakeTTSVoice):
-    """phoonnx 1.3.3 shape: no ``prepare``, diacritics through ``phonemizer``."""
-
-    def __init__(self):
-        super().__init__()
-        self.phonemizer = FakeDiacritizer()
+    """Current phoonnx field names only: a 1.x keyword such as ``volume`` is a TypeError."""
+    length_scale: Optional[float] = None
+    noise_scale: Optional[float] = None
+    noise_w_scale: Optional[float] = None
+    phonetic_spellings: bool = True
+    audio: FakeAudioPost = FakeAudioPost()
 
 
 class FakeUtterance:
@@ -249,36 +209,50 @@ class FakeChunk:
         self.audio_float_array = audio
 
 
-class FakeTTSVoiceDev(FakeTTSVoice):
-    """Current phoonnx shape: ``prepare`` diacritizes, ``render`` makes audio.
+def _deprecated(*args, **kwargs):
+    raise AssertionError("the driver called a deprecated phoonnx name")
 
-    It has no ``phonemizer.add_diacritics`` and no ``phonemes_to_ids``.
+
+class FakeTTSVoice:
+    """Current phoonnx shape: ``prepare`` makes utterances, ``render`` makes audio.
+
+    ``render`` levels, scales and clips like phoonnx does: a ramp that peaks at
+    0.5 comes out peak-normalized, times ``config.audio.volume``.
     """
 
-    phonemes_to_ids = phoneme_ids_to_audio = None
-    phonemizer = None
+    samples_per_sentence = 10000
+    RAMP = np.linspace(-0.5, 0.5, samples_per_sentence, dtype=np.float32)
+
+    phonemes_to_ids = phoneme_ids_to_audio = staticmethod(_deprecated)
 
     def __init__(self):
-        super().__init__()
-        self.config.add_diacritics = False
-        self.prepare_calls = []
+        self.config = types.SimpleNamespace(sample_rate=22050, lang_code="nl", add_diacritics=False)
+        self.synth_calls = []
         self.diacritized = []
 
+    @classmethod
+    def load(cls, model_path, config_path):
+        return cls()
+
     def prepare(self, text, config=None):
-        self.prepare_calls.append(text)
         if self.config.add_diacritics:
             self.diacritized.append(text)
-        for sentence in self.phonemize(text):
-            yield FakeUtterance([ord(p) for p in sentence])
+        # one "sentence" per period
+        for sentence in (s.strip() for s in text.split(".")):
+            if sentence:
+                yield FakeUtterance([ord(c) for c in sentence])
 
     def render(self, utterance, config=None):
-        return FakeChunk(np.linspace(-0.5, 0.5, self.samples_per_sentence, dtype=np.float32))
+        self.synth_calls.append((utterance.ids, config))
+        audio = self.RAMP / np.max(np.abs(self.RAMP)) * config.audio.volume
+        return FakeChunk(np.clip(audio, -1.0, 1.0).astype(np.float32))
 
 
 def _install_phoonnx_stubs(voice_cls=FakeTTSVoice):
     phoonnx = types.ModuleType("phoonnx")
     config_mod = types.ModuleType("phoonnx.config")
     config_mod.SynthesisConfig = FakeSynthesisConfig
+    config_mod.AudioPost = FakeAudioPost
     voice_mod = types.ModuleType("phoonnx.voice")
     voice_mod.TTSVoice = voice_cls
 

@@ -1,9 +1,10 @@
 """End-to-end tests of SynthDriver against the stubbed NVDA/phoonnx runtime."""
 import time
 
+import numpy as np
 import pytest
 
-from conftest import FakeTTSVoice133, FakeTTSVoiceDev, wait_for_done
+from conftest import wait_for_done
 
 
 class TestCheck:
@@ -47,6 +48,20 @@ class TestSpeak:
         assert len(driver._player.fed) > 0
         assert driver._player.idled  # audio flushed
 
+    def test_speak_uses_only_public_phoonnx_api(self, driver, nvda_env):
+        # The stub's phonemes_to_ids and phoneme_ids_to_audio raise; the driver
+        # must also not wrap them, so a phoonnx without them still loads.
+        assert not hasattr(driver.tts_voice, "phonemes_to_ids")
+        assert not hasattr(driver.tts_voice, "phoneme_ids_to_audio")
+        driver._set_volume(50)
+        driver.speak(["hello. world."])
+        assert wait_for_done(nvda_env)
+        # Two sentences, each a full-range ramp from -1 to 1 at half volume.
+        ramp = np.linspace(-1.0, 1.0, 10000) * 0.5
+        expected = (ramp.astype(np.float32) * 32767).astype("<i2").tobytes() * 2
+        assert b"".join(driver._player.fed) == expected
+        assert nvda_env.logHandler.log.errors == []
+
     def test_speak_does_not_block(self, driver):
         start = time.monotonic()
         driver.speak(["hello."])
@@ -76,7 +91,7 @@ class TestSpeak:
         # FakeTTSVoice records the config used
         voice = driver.tts_voice._original_voice
         _, config = voice.synth_calls[-1]
-        assert config.volume == 0.4
+        assert config.audio.volume == 0.4
 
     def test_rate_setting_applied(self, driver, nvda_env):
         driver._set_rate(100)
@@ -125,7 +140,6 @@ class TestControl:
 class TestDiacritics:
     ARABIC = "مرحبا بالعالم."
 
-    @pytest.mark.parametrize("nvda_env", [FakeTTSVoiceDev], indirect=True)
     def test_diacritics_through_prepare_on_current_phoonnx(self, driver, nvda_env):
         driver.tts_voice._original_voice.config.add_diacritics = True
         driver.speak([self.ARABIC])
@@ -135,16 +149,6 @@ class TestDiacritics:
         assert all(isinstance(chunk, bytes) for chunk in driver._player.fed)
         assert nvda_env.logHandler.log.errors == []
 
-    @pytest.mark.parametrize("nvda_env", [FakeTTSVoice133], indirect=True)
-    def test_diacritics_through_phonemizer_on_phoonnx_133(self, driver, nvda_env, monkeypatch):
-        monkeypatch.setattr(nvda_env.phoonnx_config.SynthesisConfig, "default_add_diacritics", True)
-        driver.speak([self.ARABIC])
-        assert wait_for_done(nvda_env)
-        assert driver.tts_voice._original_voice.phonemizer.calls == [(self.ARABIC, "nl")]
-        assert len(driver._player.fed) > 0
-        assert nvda_env.logHandler.log.errors == []
-
-    @pytest.mark.parametrize("nvda_env", [FakeTTSVoiceDev], indirect=True)
     def test_synthesis_error_is_logged_with_traceback(self, driver, nvda_env):
         def boom(text, config=None):
             raise RuntimeError("no diacritizer")
