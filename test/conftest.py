@@ -9,6 +9,8 @@ import os
 import sys
 import threading
 import types
+from dataclasses import dataclass
+from typing import Optional
 
 import numpy as np
 import pytest
@@ -182,17 +184,19 @@ def _install_nvda_stubs():
 # phoonnx runtime stubs
 # ---------------------------------------------------------------------------
 
-class FakeSynthesisConfig:
-    default_add_diacritics = False
+@dataclass(frozen=True)
+class FakeAudioPost:
+    volume: float = 1.0
 
-    def __init__(self, length_scale=1.0, noise_scale=None, noise_w_scale=None,
-                 enable_phonetic_spellings=True, add_diacritics=None, volume=1.0):
-        self.length_scale = length_scale
-        self.noise_scale = noise_scale
-        self.noise_w_scale = noise_w_scale
-        self.enable_phonetic_spellings = enable_phonetic_spellings
-        self.add_diacritics = self.default_add_diacritics if add_diacritics is None else add_diacritics
-        self.volume = volume
+
+@dataclass(frozen=True)
+class FakeSynthesisConfig:
+    """Current phoonnx field names only: a 1.x keyword such as ``volume`` is a TypeError."""
+    length_scale: Optional[float] = None
+    noise_scale: Optional[float] = None
+    noise_w_scale: Optional[float] = None
+    phonetic_spellings: bool = True
+    audio: FakeAudioPost = FakeAudioPost()
 
 
 class FakeUtterance:
@@ -213,7 +217,7 @@ class FakeTTSVoice:
     """Current phoonnx shape: ``prepare`` makes utterances, ``render`` makes audio.
 
     ``render`` levels, scales and clips like phoonnx does: a ramp that peaks at
-    0.5 comes out peak-normalized, times ``config.volume``.
+    0.5 comes out peak-normalized, times ``config.audio.volume``.
     """
 
     samples_per_sentence = 10000
@@ -240,7 +244,7 @@ class FakeTTSVoice:
 
     def render(self, utterance, config=None):
         self.synth_calls.append((utterance.ids, config))
-        audio = self.RAMP / np.max(np.abs(self.RAMP)) * config.volume
+        audio = self.RAMP / np.max(np.abs(self.RAMP)) * config.audio.volume
         return FakeChunk(np.clip(audio, -1.0, 1.0).astype(np.float32))
 
 
@@ -248,6 +252,7 @@ def _install_phoonnx_stubs(voice_cls=FakeTTSVoice):
     phoonnx = types.ModuleType("phoonnx")
     config_mod = types.ModuleType("phoonnx.config")
     config_mod.SynthesisConfig = FakeSynthesisConfig
+    config_mod.AudioPost = FakeAudioPost
     voice_mod = types.ModuleType("phoonnx.voice")
     voice_mod.TTSVoice = voice_cls
 

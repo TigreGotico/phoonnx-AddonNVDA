@@ -2,6 +2,8 @@
 import pytest
 import numpy as np
 
+from conftest import FakeAudioPost
+
 
 class TestRateMapping:
     def test_default_rate_is_normal_speed(self, nvda_env):
@@ -87,9 +89,9 @@ class TestPatchedVoice:
         voice, SynthesisConfig = self._voice(nvda_env)
         loud, quiet = [], []
         voice.synthesize_to_callback("hi.", lambda c: loud.append(c) and 0,
-                                     config=SynthesisConfig(volume=1.0))
+                                     config=SynthesisConfig(audio=FakeAudioPost(volume=1.0)))
         voice.synthesize_to_callback("hi.", lambda c: quiet.append(c) and 0,
-                                     config=SynthesisConfig(volume=0.5))
+                                     config=SynthesisConfig(audio=FakeAudioPost(volume=0.5)))
         a_loud = np.frombuffer(b"".join(loud), dtype=np.int16)
         a_quiet = np.frombuffer(b"".join(quiet), dtype=np.int16)
         assert a_quiet.max() < a_loud.max() * 0.6

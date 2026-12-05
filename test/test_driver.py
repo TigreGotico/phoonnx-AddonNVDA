@@ -91,7 +91,7 @@ class TestSpeak:
         # FakeTTSVoice records the config used
         voice = driver.tts_voice._original_voice
         _, config = voice.synth_calls[-1]
-        assert config.volume == 0.4
+        assert config.audio.volume == 0.4
 
     def test_rate_setting_applied(self, driver, nvda_env):
         driver._set_rate(100)

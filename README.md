@@ -63,7 +63,7 @@ NVDA embeds its own Python; the bundled libraries must match it exactly:
 ```bash
 py -m venv phoonnx_venv
 phoonnx_venv\Scripts\activate
-pip install --pre "phoonnx>=1.110.0a1"   # first release with TTSVoice.prepare and render
+pip install --pre "phoonnx>=1.136.0a1"   # first release with TTSVoice.prepare, render and SynthesisConfig.audio
 ```
 
 ### Bundling libraries (`phoonnx_libs`)

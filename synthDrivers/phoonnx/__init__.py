@@ -128,7 +128,7 @@ def split_speech_sequence(speechSequence, initial_rate: int) -> Tuple[List[Tuple
         elif isinstance(item, RateCommand):
             rate = item.newValue
         # PitchCommand/VolumeCommand are accepted but the model has no
-        # per-utterance pitch control; volume is applied via SynthesisConfig.
+        # per-utterance pitch control; volume is applied via SynthesisConfig.audio.
     flush()
     return segments, rate
 
@@ -138,8 +138,8 @@ def import_phoonnx():
 
     ``PatchedVoice`` wraps ``phoonnx.voice.TTSVoice`` with a
     ``synthesize_to_callback`` method that streams int16 audio chunks.
-    It needs phoonnx 1.110.0a1 or later, the first release with
-    ``TTSVoice.prepare`` and ``TTSVoice.render``.
+    It needs phoonnx 1.136.0a1 or later, the first release with
+    ``TTSVoice.prepare``, ``TTSVoice.render`` and ``SynthesisConfig.audio``.
     """
     try:
         from phoonnx.config import SynthesisConfig
@@ -300,10 +300,11 @@ class _SynthQueueThread(threading.Thread):
                     log.warning("Phoonnx: Voice not available; dropping request.")
                     index_callback(None)
                     continue
+                from phoonnx.config import AudioPost
                 config = config_cls(
                     length_scale=length_scale,
-                    enable_phonetic_spellings=True,
-                    volume=volume,
+                    phonetic_spellings=True,
+                    audio=AudioPost(volume=volume),
                 )
 
                 def thread_local_audio_callback(chunk: bytes) -> int:
